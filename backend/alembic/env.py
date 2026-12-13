@@ -3,6 +3,8 @@ alembic/env.py — Alembic environment configuration.
 
 Reads the database URL from app.core.config so migrations always use
 the same connection settings as the application.
+Imports all models via app.models so that Base.metadata is fully
+populated and Alembic can detect schema changes automatically.
 """
 
 from logging.config import fileConfig
@@ -21,18 +23,19 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # ---------------------------------------------------------------------------
-# Import the app's metadata so Alembic can detect model changes
-# ---------------------------------------------------------------------------
-# Populated once models are added in Commit 3.
-# from app.db.base import Base   # noqa: E402  (uncommented in Commit 3)
-target_metadata = None  # replaced with Base.metadata in Commit 3
-
-# ---------------------------------------------------------------------------
-# Override sqlalchemy.url with the value from app settings
+# Import app settings and override the DB URL
 # ---------------------------------------------------------------------------
 from app.core.config import settings  # noqa: E402
 
 config.set_main_option("sqlalchemy.url", settings.database_url)
+
+# ---------------------------------------------------------------------------
+# Import all models so Base.metadata is populated for autogenerate
+# ---------------------------------------------------------------------------
+import app.models  # noqa: F401, E402  (side-effect: registers all tables)
+from app.db.base import Base  # noqa: E402
+
+target_metadata = Base.metadata
 
 
 # ---------------------------------------------------------------------------
@@ -47,6 +50,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        compare_type=True,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -63,6 +67,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            compare_type=True,
         )
         with context.begin_transaction():
             context.run_migrations()
