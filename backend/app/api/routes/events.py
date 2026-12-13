@@ -1,29 +1,36 @@
 """
 api/routes/events.py — Event endpoints.
 
-Implemented routes
-------------------
+Routes
+------
 GET    /api/events                  List upcoming events        (authenticated)
-GET    /api/events/search           Search/filter events        (authenticated)   [stub → Commit 11]
+GET    /api/events/search           Search/filter events        (authenticated)
 POST   /api/events                  Create event                (admin)
 PUT    /api/events/{id}             Update event                (admin)
 DELETE /api/events/{id}             Delete event                (admin)
-POST   /api/events/{id}/book        Book tickets                (authenticated)   [stub → Commit 13]
-POST   /api/events/{id}/add-seats   Add seats                   (admin)           [stub → Commit 17]
+POST   /api/events/{id}/book        Book tickets                (authenticated)
+POST   /api/events/{id}/add-seats   Add seats                   (admin)
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_admin
 from app.db.session import get_db
 from app.models.user import User
+from app.schemas.booking import BookingResponse, BookTicketsRequest
 from app.schemas.event import (
     AddSeatsRequest,
+    EventCategory,
     EventCreateRequest,
     EventResponse,
     EventUpdateRequest,
 )
+from app.services.booking_service import BookingService
 from app.services.event_service import EventService
 
 router = APIRouter()
@@ -38,44 +45,51 @@ router = APIRouter()
     response_model=list[EventResponse],
     status_code=status.HTTP_200_OK,
     summary="List all upcoming events",
-    responses={
-        200: {"description": "List of upcoming events (soonest first)."},
-        403: {"description": "Not authenticated."},
-    },
 )
 def list_events(
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
 ) -> list[EventResponse]:
-    """Return all events whose ``date_time`` is in the future, sorted ascending."""
+    """Return all events whose date_time is in the future, sorted ascending."""
     return EventService(db).list_upcoming()
 
 
 # ---------------------------------------------------------------------------
-# GET /api/events/search  (stub — full implementation in Commit 11)
+# GET /api/events/search
 # ---------------------------------------------------------------------------
 
 @router.get(
     "/search",
     response_model=list[EventResponse],
     status_code=status.HTTP_200_OK,
-    summary="Search events",
-    responses={
-        200: {"description": "Filtered list of events."},
-        403: {"description": "Not authenticated."},
-    },
+    summary="Search / filter events",
 )
 def search_events(
+    name: Optional[str] = Query(None, description="Partial name match (case-insensitive)."),
+    venue: Optional[str] = Query(None, description="Partial venue match (case-insensitive)."),
+    category: Optional[EventCategory] = Query(None, description="Exact category match."),
+    date_from: Optional[datetime] = Query(None, description="Events on or after this datetime (ISO-8601)."),
+    date_to: Optional[datetime] = Query(None, description="Events on or before this datetime (ISO-8601)."),
+    min_price: Optional[Decimal] = Query(None, ge=0, description="Minimum ticket price."),
+    max_price: Optional[Decimal] = Query(None, ge=0, description="Maximum ticket price."),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
 ) -> list[EventResponse]:
     """
-    Search/filter events by name, venue, category, date range, or price range.
+    Search upcoming events using any combination of filters.
 
-    Full query-parameter implementation added in Commit 11.
-    Currently returns all upcoming events as a passthrough.
+    All filters are ANDed. Omitted filters are ignored.
+    Returns an empty list (not 404) when nothing matches.
     """
-    return EventService(db).list_upcoming()
+    return EventService(db).search_events(
+        name=name,
+        venue=venue,
+        category=category,
+        date_from=date_from,
+        date_to=date_to,
+        min_price=min_price,
+        max_price=max_price,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -87,28 +101,13 @@ def search_events(
     response_model=EventResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new event",
-    responses={
-        201: {"description": "Event created successfully."},
-        403: {"description": "Admin access required."},
-        409: {"description": "Event code already in use."},
-        422: {"description": "Validation error."},
-    },
 )
 def create_event(
     payload: EventCreateRequest,
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> EventResponse:
-    """
-    Create a new bookable event.
-
-    - ``event_code`` must be unique across all events.
-    - ``category`` must be one of ``concert | conference | sports | theatre``.
-    - ``ticket_price`` must be ≥ 0 (free events are allowed).
-    - ``seats_available`` must be ≥ 0.
-
-    **Admin only.**
-    """
+    """Create a new bookable event. **Admin only.**"""
     return EventService(db).create_event(payload)
 
 
@@ -121,13 +120,6 @@ def create_event(
     response_model=EventResponse,
     status_code=status.HTTP_200_OK,
     summary="Update an event",
-    responses={
-        200: {"description": "Event updated."},
-        403: {"description": "Admin access required."},
-        404: {"description": "Event not found."},
-        409: {"description": "Event code already in use."},
-        422: {"description": "Validation error."},
-    },
 )
 def update_event(
     event_id: str,
@@ -135,14 +127,7 @@ def update_event(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> EventResponse:
-    """
-    Partially update an existing event.
-
-    Supply only the fields you want to change. Omitted fields retain
-    their current values.
-
-    **Admin only.**
-    """
+    """Partially update an existing event. **Admin only.**"""
     return EventService(db).update_event(event_id, payload)
 
 
@@ -154,60 +139,38 @@ def update_event(
     "/{event_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete an event",
-    responses={
-        204: {"description": "Event deleted."},
-        403: {"description": "Admin access required."},
-        404: {"description": "Event not found."},
-    },
 )
 def delete_event(
     event_id: str,
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> None:
-    """
-    Hard-delete an event and cascade-delete all associated bookings.
-
-    **Admin only.**
-    """
+    """Hard-delete an event and all its bookings. **Admin only.**"""
     EventService(db).delete_event(event_id)
 
 
 # ---------------------------------------------------------------------------
-# POST /api/events/{event_id}/book  (stub — full implementation in Commit 13)
+# POST /api/events/{event_id}/book
 # ---------------------------------------------------------------------------
 
 @router.post(
     "/{event_id}/book",
+    response_model=BookingResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Book tickets for an event",
-    responses={
-        201: {"description": "Booking confirmed."},
-        400: {"description": "Event is in the past or sold out."},
-        403: {"description": "Not authenticated."},
-        404: {"description": "Event not found."},
-        422: {"description": "Validation error."},
-    },
 )
 def book_event(
     event_id: str,
+    payload: BookTicketsRequest,
     db: Session = Depends(get_db),
-    _current_user: User = Depends(get_current_user),
-) -> dict:
-    """
-    Book one or more tickets for an event.
-
-    Full implementation (business-rule enforcement + row-level lock)
-    added in Commit 13.
-    """
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Booking endpoint not yet implemented.",
-    )
+    current_user: User = Depends(get_current_user),
+) -> BookingResponse:
+    """Book tickets for a future event. Prevents overbooking via row-level lock."""
+    return BookingService(db).book_tickets(event_id, payload, current_user)
 
 
 # ---------------------------------------------------------------------------
-# POST /api/events/{event_id}/add-seats  (stub — full implementation in Commit 17)
+# POST /api/events/{event_id}/add-seats
 # ---------------------------------------------------------------------------
 
 @router.post(
@@ -215,12 +178,6 @@ def book_event(
     response_model=EventResponse,
     status_code=status.HTTP_200_OK,
     summary="Add seats to an event",
-    responses={
-        200: {"description": "Seats added."},
-        403: {"description": "Admin access required."},
-        404: {"description": "Event not found."},
-        422: {"description": "Validation error."},
-    },
 )
 def add_seats(
     event_id: str,
@@ -228,15 +185,5 @@ def add_seats(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> EventResponse:
-    """
-    Increase the number of available seats for an event.
-
-    ``seats`` must be ≥ 1.
-
-    Full implementation added in Commit 17.
-    **Admin only.**
-    """
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Add-seats endpoint not yet implemented.",
-    )
+    """Increase the number of available seats for an event. **Admin only.**"""
+    return EventService(db).add_seats(event_id, payload.seats)

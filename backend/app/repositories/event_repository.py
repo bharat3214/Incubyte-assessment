@@ -20,6 +20,9 @@ from typing import Any
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
+# Optional imports for search filters
+from sqlalchemy import and_
+
 from app.models.event import Event
 
 # Column names that are safe to bulk-set via update()
@@ -87,6 +90,49 @@ class EventRepository:
         stmt = (
             select(Event)
             .where(Event.date_time > now)
+            .order_by(Event.date_time.asc())
+        )
+        return list(self._db.execute(stmt).scalars().all())
+
+    def search(
+        self,
+        *,
+        name: str | None = None,
+        venue: str | None = None,
+        category: str | None = None,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        min_price: Decimal | None = None,
+        max_price: Decimal | None = None,
+    ) -> list[Event]:
+        """
+        Return upcoming events matching all supplied filters (AND semantics).
+
+        All parameters are optional. Omitted parameters are not filtered on.
+        Only future events (date_time > now) are ever returned.
+        Results are ordered date_time ascending.
+        """
+        now = datetime.now(timezone.utc)
+        conditions = [Event.date_time > now]
+
+        if name:
+            conditions.append(Event.name.ilike(f"%{name}%"))
+        if venue:
+            conditions.append(Event.venue.ilike(f"%{venue}%"))
+        if category:
+            conditions.append(Event.category == category)
+        if date_from:
+            conditions.append(Event.date_time >= date_from)
+        if date_to:
+            conditions.append(Event.date_time <= date_to)
+        if min_price is not None:
+            conditions.append(Event.ticket_price >= min_price)
+        if max_price is not None:
+            conditions.append(Event.ticket_price <= max_price)
+
+        stmt = (
+            select(Event)
+            .where(and_(*conditions))
             .order_by(Event.date_time.asc())
         )
         return list(self._db.execute(stmt).scalars().all())

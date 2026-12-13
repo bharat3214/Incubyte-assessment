@@ -12,6 +12,9 @@ The service holds all business rules.  Routers delegate here and only
 handle HTTP concerns (parsing, status codes).
 """
 
+from datetime import datetime
+from decimal import Decimal
+
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -121,6 +124,29 @@ class EventService:
         HTTPException (404)  if the event does not exist.
         """
         return EventResponse.model_validate(self._get_or_404(event_id))
+
+    def search_events(
+        self,
+        *,
+        name: str | None = None,
+        venue: str | None = None,
+        category: str | None = None,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        min_price: Decimal | None = None,
+        max_price: Decimal | None = None,
+    ) -> list[EventResponse]:
+        """Return upcoming events matching all supplied filters."""
+        results = self._repo.search(
+            name=name,
+            venue=venue,
+            category=category,
+            date_from=date_from,
+            date_to=date_to,
+            min_price=min_price,
+            max_price=max_price,
+        )
+        return [EventResponse.model_validate(e) for e in results]
 
     # ------------------------------------------------------------------
     # Update
