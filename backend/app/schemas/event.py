@@ -1,5 +1,8 @@
 """
 schemas/event.py — Pydantic request/response models for events.
+
+``EventCategory`` is exported so other modules (e.g. search schemas)
+can import it without duplicating the literal.
 """
 
 from datetime import datetime
@@ -8,7 +11,11 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# Allowed category values (mirrors the DB enum)
+# ---------------------------------------------------------------------------
+# Shared types
+# ---------------------------------------------------------------------------
+
+# Mirrors the ``event_category`` DB enum.
 EventCategory = Literal["concert", "conference", "sports", "theatre"]
 
 _stripped = ConfigDict(str_strip_whitespace=True, from_attributes=True)
@@ -19,7 +26,16 @@ _stripped = ConfigDict(str_strip_whitespace=True, from_attributes=True)
 # ---------------------------------------------------------------------------
 
 class EventCreateRequest(BaseModel):
-    """Payload for POST /api/events."""
+    """
+    Payload for ``POST /api/events``.
+
+    Validation rules
+    ----------------
+    - ``event_code``: 1–50 characters.
+    - ``ticket_price``: non-negative, up to 2 decimal places.
+    - ``seats_available``: non-negative integer.
+    - ``category``: one of ``concert | conference | sports | theatre``.
+    """
 
     model_config = _stripped
 
@@ -34,10 +50,10 @@ class EventCreateRequest(BaseModel):
 
 class EventUpdateRequest(BaseModel):
     """
-    Payload for PUT /api/events/{id}.
+    Payload for ``PUT /api/events/{id}``.
 
-    All fields are optional — only the supplied fields are updated
-    (partial update / PATCH semantics via PUT).
+    All fields are optional.  Only the supplied non-``None`` fields are
+    written to the database (partial-update semantics via PUT).
     """
 
     model_config = _stripped
@@ -51,12 +67,25 @@ class EventUpdateRequest(BaseModel):
     seats_available: Optional[int] = Field(None, ge=0)
 
 
+class AddSeatsRequest(BaseModel):
+    """Payload for ``POST /api/events/{id}/add-seats``."""
+
+    model_config = _stripped
+
+    seats: int = Field(..., ge=1, description="Number of seats to add (minimum 1).")
+
+
 # ---------------------------------------------------------------------------
 # Response body
 # ---------------------------------------------------------------------------
 
 class EventResponse(BaseModel):
-    """Public representation of an event."""
+    """
+    Public representation of an event.
+
+    Returned by all event endpoints.  ``created_at`` is included for
+    audit purposes and is always UTC.
+    """
 
     model_config = _stripped
 
@@ -69,3 +98,16 @@ class EventResponse(BaseModel):
     ticket_price: Decimal
     seats_available: int
     created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Exports
+# ---------------------------------------------------------------------------
+
+__all__ = [
+    "EventCategory",
+    "EventCreateRequest",
+    "EventUpdateRequest",
+    "AddSeatsRequest",
+    "EventResponse",
+]
