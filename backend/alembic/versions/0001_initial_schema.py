@@ -34,6 +34,7 @@ def upgrade() -> None:
         "users",
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("email", sa.String(255), nullable=False),
+        sa.Column("name", sa.String(255), nullable=False, server_default=""),
         sa.Column("hashed_password", sa.String(255), nullable=False),
         sa.Column(
             "role",

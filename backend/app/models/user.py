@@ -5,6 +5,7 @@ Columns
 -------
 id              : UUID primary key
 email           : unique login identifier
+name            : display name
 hashed_password : bcrypt hash stored by auth service
 role            : 'user' (default) or 'admin'
 created_at      : UTC timestamp set on insert
@@ -40,6 +41,11 @@ class User(Base):
         unique=True,
         nullable=False,
         index=True,
+    )
+    name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        default="",
     )
     hashed_password: Mapped[str] = mapped_column(
         String(255),
