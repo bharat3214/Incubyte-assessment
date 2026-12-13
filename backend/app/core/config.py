@@ -7,6 +7,7 @@ Uses pydantic-settings so every value is typed and validated at startup.
 from functools import lru_cache
 from typing import List
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,8 +19,6 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
-        # Ignore empty string env vars — fall back to field defaults instead
-        # of trying to JSON-decode an empty string.
         env_ignore_empty=True,
     )
 
@@ -33,7 +32,6 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str:
-        """Synchronous DSN for SQLAlchemy."""
         return (
             f"postgresql+psycopg2://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
@@ -41,7 +39,6 @@ class Settings(BaseSettings):
 
     @property
     def test_database_url(self) -> str:
-        """Synchronous DSN for the pytest test database."""
         return (
             f"postgresql+psycopg2://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.test_postgres_db}"
@@ -58,9 +55,22 @@ class Settings(BaseSettings):
     admin_name: str = "Admin"
 
     # ── CORS ───────────────────────────────────────────────────────────────────
-    # Comma-separated string — intentionally NOT a List so pydantic-settings
-    # never attempts JSON decoding on this field.
+    # Stored as a plain string — never a List — so pydantic-settings never
+    # attempts JSON decoding on this field.
     cors_origins: str = "http://localhost:5173,http://localhost:80"
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _coerce_cors(cls, v: object) -> str:
+        """
+        Ensure cors_origins is always a non-empty string.
+
+        If Docker or the shell passes an empty string, fall back to the
+        safe default rather than crashing.
+        """
+        if not v or str(v).strip() == "":
+            return "http://localhost:5173,http://localhost:80"
+        return str(v)
 
     @property
     def cors_origins_list(self) -> List[str]:
