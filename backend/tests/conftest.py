@@ -7,13 +7,20 @@ Strategy
 - Tables are created once per test session via Base.metadata.create_all().
 - Each test runs inside a transaction that is rolled back after the test,
   keeping tests isolated without recreating the schema every time.
-- An httpx AsyncClient (via TestClient wrapper) is provided for API tests.
+- A TestClient is provided for API tests with the DB dependency overridden.
+
+Fixture hierarchy
+-----------------
+db_session  →  client  →  user_token / admin_token  →  auth_headers / admin_headers
 """
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
 # Import all models so Base.metadata is fully populated before create_all
 import app.models  # noqa: F401
@@ -58,7 +65,7 @@ def db_session() -> Session:
     """
     Yield a DB session that is rolled back after each test.
 
-    This keeps the test database clean without truncating tables between tests.
+    Keeps the test database clean without truncating tables between tests.
     """
     connection = test_engine.connect()
     transaction = connection.begin()
@@ -91,3 +98,109 @@ def client(db_session: Session) -> TestClient:
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# Auth helpers
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def registered_user(client: TestClient) -> dict[str, Any]:
+    """Register a regular user and return the response body."""
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": "testuser@example.com", "password": "Password1!", "name": "Test User"},
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+@pytest.fixture()
+def registered_admin(client: TestClient, db_session: Session) -> dict[str, Any]:
+    """
+    Register a user and promote them to admin directly in the DB.
+    Returns the user dict with role == 'admin'.
+    """
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": "adminuser@example.com", "password": "Password1!", "name": "Admin User"},
+    )
+    assert resp.status_code == 201, resp.text
+    user_data = resp.json()
+
+    # Promote to admin via direct DB update (no admin-creation endpoint exists)
+    from app.models.user import User
+    user = db_session.get(User, user_data["id"])
+    user.role = "admin"
+    db_session.flush()
+
+    user_data["role"] = "admin"
+    return user_data
+
+
+@pytest.fixture()
+def user_token(client: TestClient, registered_user) -> str:
+    """Return a valid JWT for the regular test user."""
+    resp = client.post(
+        "/api/auth/login",
+        json={"email": "testuser@example.com", "password": "Password1!"},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["access_token"]
+
+
+@pytest.fixture()
+def admin_token(client: TestClient, registered_admin) -> str:
+    """Return a valid JWT for the admin test user."""
+    resp = client.post(
+        "/api/auth/login",
+        json={"email": "adminuser@example.com", "password": "Password1!"},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["access_token"]
+
+
+@pytest.fixture()
+def auth_headers(user_token: str) -> dict[str, str]:
+    """Authorization headers for a regular user."""
+    return {"Authorization": f"Bearer {user_token}"}
+
+
+@pytest.fixture()
+def admin_headers(admin_token: str) -> dict[str, str]:
+    """Authorization headers for an admin user."""
+    return {"Authorization": f"Bearer {admin_token}"}
+
+
+# ---------------------------------------------------------------------------
+# Event factory helper
+# ---------------------------------------------------------------------------
+
+def make_event_payload(
+    *,
+    event_code: str = "EVT-001",
+    name: str = "Test Concert",
+    venue: str = "Test Arena",
+    category: str = "concert",
+    date_time: str | None = None,
+    ticket_price: float = 50.00,
+    seats_available: int = 100,
+) -> dict[str, Any]:
+    """
+    Return a valid event creation payload dict.
+
+    *date_time* defaults to 30 days from now (UTC ISO-8601 string).
+    Override any field to test edge cases.
+    """
+    if date_time is None:
+        future = datetime.now(timezone.utc) + timedelta(days=30)
+        date_time = future.isoformat()
+    return {
+        "event_code": event_code,
+        "name": name,
+        "venue": venue,
+        "category": category,
+        "date_time": date_time,
+        "ticket_price": ticket_price,
+        "seats_available": seats_available,
+    }
