@@ -1,9 +1,19 @@
 """
 schemas/user.py — Pydantic request/response models for users and auth.
+
+All inbound string fields strip surrounding whitespace automatically via
+``model_config``. Email is lowercased by Pydantic's ``EmailStr`` validator.
 """
 
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+# ---------------------------------------------------------------------------
+# Shared config: strip whitespace on all string fields
+# ---------------------------------------------------------------------------
+_stripped = ConfigDict(str_strip_whitespace=True, from_attributes=True)
 
 
 # ---------------------------------------------------------------------------
@@ -11,18 +21,22 @@ from pydantic import BaseModel, EmailStr, Field
 # ---------------------------------------------------------------------------
 
 class UserRegisterRequest(BaseModel):
-    """Payload for POST /api/auth/register."""
+    """Payload for ``POST /api/auth/register``."""
+
+    model_config = _stripped
 
     email: EmailStr
-    password: str = Field(..., min_length=6)
-    name: str = Field(..., min_length=1, max_length=255)
+    password: str = Field(..., min_length=6, description="Minimum 6 characters.")
+    name: str = Field(..., min_length=1, max_length=255, description="Display name.")
 
 
 class UserLoginRequest(BaseModel):
-    """Payload for POST /api/auth/login."""
+    """Payload for ``POST /api/auth/login``."""
+
+    model_config = _stripped
 
     email: EmailStr
-    password: str
+    password: str = Field(..., min_length=1)
 
 
 # ---------------------------------------------------------------------------
@@ -30,15 +44,20 @@ class UserLoginRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 class UserResponse(BaseModel):
-    """Public representation of a user — never exposes the password."""
+    """
+    Public representation of a user.
+
+    The ``hashed_password`` field is intentionally absent — it must never
+    appear in any API response.
+    """
+
+    model_config = _stripped
 
     id: str
     email: EmailStr
     name: str
     role: str
     created_at: datetime
-
-    model_config = {"from_attributes": True}
 
 
 class TokenResponse(BaseModel):
