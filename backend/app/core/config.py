@@ -18,6 +18,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        # Ignore empty string env vars — fall back to field defaults instead
+        # of trying to JSON-decode an empty string.
+        env_ignore_empty=True,
     )
 
     # ── PostgreSQL ─────────────────────────────────────────────────────────────
@@ -55,6 +58,8 @@ class Settings(BaseSettings):
     admin_name: str = "Admin"
 
     # ── CORS ───────────────────────────────────────────────────────────────────
+    # Comma-separated string — intentionally NOT a List so pydantic-settings
+    # never attempts JSON decoding on this field.
     cors_origins: str = "http://localhost:5173,http://localhost:80"
 
     @property
