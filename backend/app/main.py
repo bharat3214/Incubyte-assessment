@@ -7,6 +7,7 @@ Registers all routers and configures middleware.
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.auth import router as auth_router
 from app.core.config import settings
 
 app = FastAPI(
@@ -34,10 +35,11 @@ def health_check() -> dict:
     return {"status": "ok"}
 
 
-# ── Routers (registered after models are in place) ────────────────────────────
-# from app.api.routes.auth import router as auth_router
+# ── Routers ───────────────────────────────────────────────────────────────────
+app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
+
+# Events and bookings routers are registered as they are implemented:
 # from app.api.routes.events import router as events_router
 # from app.api.routes.bookings import router as bookings_router
-# app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
 # app.include_router(events_router, prefix="/api/events", tags=["events"])
 # app.include_router(bookings_router, prefix="/api/bookings", tags=["bookings"])
